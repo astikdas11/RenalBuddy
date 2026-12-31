@@ -1,0 +1,363 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlanCode {
+  FREE
+  PRO
+  PRO_PLUS
+}
+
+enum BillingCycle {
+  LIFETIME
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  PENDING_AUTH
+  ACTIVE
+  SUSPENDED
+  GRACE_PERIOD
+  SCHEDULED
+  EXPIRED
+  SUPERSEDED
+  CANCELLED
+}
+
+enum SubscriptionSource {
+  SYSTEM_DEFAULT
+  RAZORPAY_SUBSCRIPTION
+  RAZORPAY_ORDER
+}
+
+enum PaymentStatus {
+  INITIATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum VerificationSource {
+  WEBHOOK
+  API_VERIFY_AND_FETCH
+  SYSTEM
+}
+
+enum TransactionType {
+  SUBSCRIPTION_INITIAL
+  SUBSCRIPTION_RENEWAL
+  SUBSCRIPTION_UPGRADE
+  RENEWAL_FAILED
+  REFUND
+}
+
+enum TransactionStatus {
+  SUCCESS
+  FAILED
+  PENDING
+}
+
+enum OtpPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  SENSITIVE_ACCOUNT_CHANGE
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  DUPLICATE_SEMANTIC
+  IGNORED
+  FAILED
+}
+
+enum AuditActorType {
+  USER
+  SYSTEM
+  WEBHOOK
+  CRON
+}
+
+model User {
+  id                 String     @id @default(uuid()) @db.Uuid
+  name               String     @db.VarChar(100)
+  email              String     @unique @db.VarChar(255)
+  passwordHash       String     @map("password_hash")
+  role               UserRole   @default(USER)
+  status             UserStatus @default(PENDING_VERIFICATION)
+  isEmailVerified    Boolean    @default(false) @map("is_email_verified")
+  emailVerifiedAt    DateTime?  @map("email_verified_at") @db.Timestamptz
+  razorpayCustomerId String?    @unique @map("razorpay_customer_id") @db.VarChar(64)
+  passwordChangedAt  DateTime?  @map("password_changed_at") @db.Timestamptz
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+
+  subscriptions       Subscription[]
+  payments            Payment[]
+  transactions        Transaction[]
+  otpVerifications    OtpVerification[]
+  refreshTokens       RefreshToken[]
+  subscriptionHistory SubscriptionHistory[]
+  auditLogs           AuditLog[]
+  idempotencyKeys     IdempotencyKey[]
+
+  @@index([status])
+  @@map("users")
+}
+
+model Plan {
+  id                       String       @id @default(uuid()) @db.Uuid
+  code                     PlanCode
+  sku                      String       @unique @db.VarChar(50)
+  name                     String       @db.VarChar(100)
+  description              String?
+  billingCycle             BillingCycle @map("billing_cycle")
+  amountPaise              Int          @map("amount_paise")
+  currency                 String       @default("INR") @db.VarChar(3)
+  tierLevel                Int          @map("tier_level")
+  durationDays             Int?         @map("duration_days")
+  razorpayPlanId           String?      @unique @map("razorpay_plan_id") @db.VarChar(64)
+  entitlements             Json         @default("{}")
+  entitlementSchemaVersion Int          @default(1) @map("entitlement_schema_version")
+  isActive                 Boolean      @default(true) @map("is_active")
+  createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  subscriptions          Subscription[] @relation("SubscriptionPlan")
+  scheduledSubscriptions Subscription[] @relation("ScheduledTargetPlan")
+
+  @@unique([code, billingCycle])
+  @@index([isActive, tierLevel])
+  @@map("plans")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  userId                 String             @map("user_id") @db.Uuid
+  planId                 String             @map("plan_id") @db.Uuid
+  status                 SubscriptionStatus
+  source                 SubscriptionSource
+  razorpaySubscriptionId String?            @unique @map("razorpay_subscription_id") @db.VarChar(64)
+  razorpayStatus         String?            @map("razorpay_status") @db.VarChar(32)
+  razorpayShortUrl       String?            @map("razorpay_short_url")
+  paymentMethod          String?            @map("payment_method") @db.VarChar(32)
+  autoRenew              Boolean            @default(false) @map("auto_renew")
+  totalCount             Int?               @map("total_count")
+  paidCount              Int                @default(0) @map("paid_count")
+  currentPeriodStart     DateTime?          @map("current_period_start") @db.Timestamptz
+  currentPeriodEnd       DateTime?          @map("current_period_end") @db.Timestamptz
+  suspendedAt            DateTime?          @map("suspended_at") @db.Timestamptz
+  remainingSeconds       Int                @default(0) @map("remaining_seconds")
+  gracePeriodStartedAt   DateTime?          @map("grace_period_started_at") @db.Timestamptz
+  gracePeriodEndsAt      DateTime?          @map("grace_period_ends_at") @db.Timestamptz
+  failedRenewalCount     Int                @default(0) @map("failed_renewal_count")
+  scheduledStartAt       DateTime?          @map("scheduled_start_at") @db.Timestamptz
+  scheduledPlanId        String?            @map("scheduled_plan_id") @db.Uuid
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt            DateTime?          @map("cancelled_at") @db.Timestamptz
+  cancellationReason     String?            @map("cancellation_reason") @db.VarChar(255)
+  endedAt                DateTime?          @map("ended_at") @db.Timestamptz
+  version                Int                @default(1)
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan          Plan                  @relation("SubscriptionPlan", fields: [planId], references: [id])
+  scheduledPlan Plan?                 @relation("ScheduledTargetPlan", fields: [scheduledPlanId], references: [id])
+  payments      Payment[]
+  transactions  Transaction[]
+  history       SubscriptionHistory[]
+
+  @@index([userId, status])
+  @@index([status, currentPeriodEnd])
+  @@index([status, gracePeriodEndsAt])
+  @@index([status, scheduledStartAt])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id                 String             @id @default(uuid()) @db.Uuid
+  userId             String             @map("user_id") @db.Uuid
+  subscriptionId     String             @map("subscription_id") @db.Uuid
+  razorpayPaymentId  String?            @unique @map("razorpay_payment_id") @db.VarChar(64)
+  razorpayOrderId    String?            @map("razorpay_order_id") @db.VarChar(64)
+  razorpayInvoiceId  String?            @map("razorpay_invoice_id") @db.VarChar(64)
+  razorpaySignature  String?            @map("razorpay_signature")
+  amountPaise        Int                @map("amount_paise")
+  currency           String             @default("INR") @db.VarChar(3)
+  status             PaymentStatus
+  method             String?            @db.VarChar(32)
+  verificationSource VerificationSource @map("verification_source")
+  failureCode        String?            @map("failure_code") @db.VarChar(64)
+  failureReason      String?            @map("failure_reason")
+  capturedAt         DateTime?          @map("captured_at") @db.Timestamptz
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription  @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([subscriptionId, status])
+  @@map("payments")
+}
+
+model Transaction {
+  id             String            @id @default(uuid()) @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  subscriptionId String            @map("subscription_id") @db.Uuid
+  paymentId      String?           @map("payment_id") @db.Uuid
+  type           TransactionType
+  status         TransactionStatus
+  amountPaise    Int               @map("amount_paise")
+  currency       String            @default("INR") @db.VarChar(3)
+  description    String            @db.VarChar(255)
+  metadata       Json              @default("{}")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  payment      Payment?     @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([subscriptionId, createdAt(sort: Desc)])
+  @@index([paymentId])
+  @@map("transactions")
+}
+
+model OtpVerification {
+  id            String     @id @default(uuid()) @db.Uuid
+  userId        String     @map("user_id") @db.Uuid
+  purpose       OtpPurpose
+  otpHash       String     @map("otp_hash") @db.VarChar(128)
+  attemptCount  Int        @default(0) @map("attempt_count")
+  maxAttempts   Int        @default(5) @map("max_attempts")
+  expiresAt     DateTime   @map("expires_at") @db.Timestamptz
+  verifiedAt    DateTime?  @map("verified_at") @db.Timestamptz
+  consumedAt    DateTime?  @map("consumed_at") @db.Timestamptz
+  invalidatedAt DateTime?  @map("invalidated_at") @db.Timestamptz
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt(sort: Desc)])
+  @@index([expiresAt])
+  @@map("otp_verifications")
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  tokenHash         String    @unique @map("token_hash") @db.VarChar(128)
+  tokenFamilyId     String    @map("token_family_id") @db.Uuid
+  replacedByTokenId String?   @map("replaced_by_token_id") @db.Uuid
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz
+  revokedReason     String?   @map("revoked_reason") @db.VarChar(64)
+  ipAddress         String?   @map("ip_address") @db.VarChar(45)
+  userAgent         String?   @map("user_agent")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([tokenFamilyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model WebhookEvent {
+  id                     String        @id @default(uuid()) @db.Uuid
+  provider               String        @default("RAZORPAY") @db.VarChar(32)
+  razorpayEventId        String        @unique @map("razorpay_event_id") @db.VarChar(128)
+  idempotencyKey         String?       @unique @map("idempotency_key") @db.VarChar(255)
+  eventType              String        @map("event_type") @db.VarChar(64)
+  razorpaySubscriptionId String?       @map("razorpay_subscription_id") @db.VarChar(64)
+  razorpayPaymentId      String?       @map("razorpay_payment_id") @db.VarChar(64)
+  status                 WebhookStatus @default(RECEIVED)
+  payload                Json
+  errorMessage           String?       @map("error_message")
+  receivedAt             DateTime      @default(now()) @map("received_at") @db.Timestamptz
+  processedAt            DateTime?     @map("processed_at") @db.Timestamptz
+
+  @@index([eventType, receivedAt(sort: Desc)])
+  @@index([razorpaySubscriptionId])
+  @@map("webhook_events")
+}
+
+model SubscriptionHistory {
+  id                       String              @id @default(uuid()) @db.Uuid
+  userId                   String              @map("user_id") @db.Uuid
+  subscriptionId           String              @map("subscription_id") @db.Uuid
+  eventType                String              @map("event_type") @db.VarChar(64)
+  fromStatus               SubscriptionStatus? @map("from_status")
+  toStatus                 SubscriptionStatus  @map("to_status")
+  fromPlanId               String?             @map("from_plan_id") @db.Uuid
+  toPlanId                 String?             @map("to_plan_id") @db.Uuid
+  remainingSecondsSnapshot Int?                @map("remaining_seconds_snapshot")
+  reason                   String?             @db.VarChar(255)
+  metadata                 Json                @default("{}")
+  createdAt                DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([subscriptionId, createdAt(sort: Desc)])
+  @@map("subscription_history")
+}
+
+model AuditLog {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String?        @map("user_id") @db.Uuid
+  actorType     AuditActorType @map("actor_type")
+  action        String         @db.VarChar(64)
+  resourceType  String         @map("resource_type") @db.VarChar(64)
+  resourceId    String         @map("resource_id") @db.VarChar(128)
+  ipAddress     String?        @map("ip_address") @db.VarChar(45)
+  correlationId String?        @map("correlation_id") @db.VarChar(64)
+  details       Json           @default("{}")
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid()) @db.Uuid
+  key            String   @unique @db.VarChar(128)
+  userId         String   @map("user_id") @db.Uuid
+  endpoint       String   @db.VarChar(128)
+  requestHash    String   @map("request_hash") @db.VarChar(64)
+  responseStatus Int      @map("response_status")
+  responseBody   Json     @map("response_body")
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}

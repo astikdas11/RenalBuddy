@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+
+# Logs
+logs/
+*.log
+
+# Coverage & Test artifacts
+coverage/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Project Docs / Agent Config
+agent.md
+payment_subscription_management_backend_prd.md
